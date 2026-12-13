@@ -1,0 +1,452 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  AI sales assistant for LINE / Facebook Messenger / Instagram.
+  Three Lambda functions (REST chat + dashboard API, LINE webhook, Meta webhook)
+  behind one HTTP API, backed by five DynamoDB tables.
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Parameters
+# ══════════════════════════════════════════════════════════════════════════════
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Deployment stage — controls table names and API stage path.
+
+  AnthropicApiKey:
+    Type: String
+    NoEcho: true
+    Description: Anthropic API key (Claude).
+
+  LineChannelSecret:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: LINE Channel Secret (required for the LINE webhook).
+
+  LineChannelAccessToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: LINE Channel Access Token (required for the LINE webhook).
+
+  MetaVerifyToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Custom verify token set in Meta App Dashboard (Webhooks tab).
+
+  FbPageAccessToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Facebook Page Access Token (from Meta App Dashboard).
+
+  IgPageAccessToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Instagram Access Token. Leave blank to reuse FbPageAccessToken.
+
+  AgentId:
+    Type: String
+    Default: demo-agent
+    Description: Agent id whose prompts are loaded from the prompts table.
+
+  AnthropicModel:
+    Type: String
+    Default: claude-sonnet-4-5
+    Description: Claude model used by the sales agent.
+
+  MetaAppSecret:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Meta App Secret — enables X-Hub-Signature-256 verification on /meta-webhook.
+
+  HistoryWindow:
+    Type: String
+    Default: "20"
+    Description: Number of past conversation turns injected into each LLM call.
+
+  EnableInsightDetection:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Set to "true" to run CRM insight detection after each assistant reply.
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Globals — applied to every AWS::Serverless::Function unless overridden
+# ══════════════════════════════════════════════════════════════════════════════
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [x86_64]       # x86_64 for local dev compatibility; switch to arm64 for prod (cheaper)
+    Timeout: 90                   # Chat ~30 s + optional insight detection ~8 s = safe ceiling
+    MemorySize: 512               # LangGraph + Anthropic SDK baseline; bump to 1024 if cold starts are slow
+    CodeUri: src/
+    Environment:
+      Variables:
+        STAGE:                        !Ref Stage
+        AGENT_ID:                     !Ref AgentId
+        ANTHROPIC_MODEL:              !Ref AnthropicModel
+        DYNAMODB_TABLE:               !Ref ChatHistoryTable
+        DYNAMODB_MEMORY_TABLE:        !Ref PersonaMemoryTable
+        DYNAMODB_PROMPT_TABLE:        !Ref PromptTable
+        DYNAMODB_PROMPT_AGENT_INDEX:  AgentIdIndex
+        DYNAMODB_INSIGHT_CONV_TABLE:  !Ref InsightsConvTable
+        DYNAMODB_INSIGHT_MSG_TABLE:   !Ref InsightsMsgTable
+        HISTORY_WINDOW:               !Ref HistoryWindow
+        ENABLE_INSIGHT_DETECTION:     !Ref EnableInsightDetection
+
+  HttpApi:
+    CorsConfiguration:
+      AllowOrigins: ["*"]
+      AllowMethods: ["GET", "POST", "DELETE", "OPTIONS"]
+      AllowHeaders: ["Content-Type", "Authorization", "X-Line-Signature"]
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Resources
+# ══════════════════════════════════════════════════════════════════════════════
+Resources:
+
+  # ── API Gateway (HTTP API v2 — lower latency & cost than REST API) ──────────
+  ChatBotApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Stage
+      Description: Chatbot API
+
+  # ── Lambda: REST chat + memory CRUD ─────────────────────────────────────────
+  ChatBotFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "chatbot-api-${Stage}"
+      Handler: handlers.chat_api.lambda_handler
+      Description: Chat, memory, insights and dashboard REST API
+      Environment:
+        Variables:
+          ANTHROPIC_API_KEY: !Ref AnthropicApiKey
+      Events:
+        ChatPost:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /chat
+            Method: POST
+        MemoryPost:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /memory
+            Method: POST
+        MemoryDelete:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /memory
+            Method: DELETE
+        InsightsGet:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /insights
+            Method: GET
+        DashboardDataGet:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /dashboard-data
+            Method: GET
+        BotControlsPost:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /bot-controls
+            Method: POST
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ChatHistoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PersonaMemoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref PromptTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InsightsConvTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InsightsMsgTable
+
+  # ── Lambda: LINE Messaging API webhook ──────────────────────────────────────
+  LineBotFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "chatbot-line-webhook-${Stage}"
+      Handler: handlers.line_webhook.lambda_handler
+      Description: POST /webhook — LINE Messaging API
+      Environment:
+        Variables:
+          ANTHROPIC_API_KEY:          !Ref AnthropicApiKey
+          LINE_CHANNEL_SECRET:        !Ref LineChannelSecret
+          LINE_CHANNEL_ACCESS_TOKEN:  !Ref LineChannelAccessToken
+      Events:
+        LineWebhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /webhook
+            Method: POST
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ChatHistoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PersonaMemoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref PromptTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InsightsConvTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InsightsMsgTable
+
+  # ── Lambda: Meta (Facebook Messenger + Instagram Direct) webhook ────────────
+  MetaBotFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "chatbot-meta-webhook-${Stage}"
+      Handler: handlers.meta_webhook.lambda_handler
+      Description: GET+POST /meta-webhook — Facebook Messenger & Instagram Direct
+      Environment:
+        Variables:
+          ANTHROPIC_API_KEY:      !Ref AnthropicApiKey
+          META_VERIFY_TOKEN:      !Ref MetaVerifyToken
+          META_APP_SECRET:        !Ref MetaAppSecret
+          FB_PAGE_ACCESS_TOKEN:   !Ref FbPageAccessToken
+          IG_PAGE_ACCESS_TOKEN:   !Ref IgPageAccessToken
+      Events:
+        MetaWebhookVerify:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /meta-webhook
+            Method: GET
+        MetaWebhookPost:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ChatBotApi
+            Path: /meta-webhook
+            Method: POST
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ChatHistoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PersonaMemoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref PromptTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InsightsConvTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InsightsMsgTable
+
+  # ── DynamoDB: Chat history ───────────────────────────────────────────────────
+  # PK: conversation_id (S)  SK: message_id (S)
+  # GSI UserIdIndex: user_id (S) + timestamp (S)  — for ad-hoc per-user queries (notebooks / analytics)
+  # TTL: ttl attribute — auto-expire messages after 90 days
+  ChatHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "chat-conversations-store-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: conversation_id
+          AttributeType: S
+        - AttributeName: message_id
+          AttributeType: S
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: conversation_id
+          KeyType: HASH
+        - AttributeName: message_id
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: UserIdIndex
+          KeySchema:
+            - AttributeName: user_id
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ── DynamoDB: Persona memory ─────────────────────────────────────────────────
+  # PK: user_id (S)  SK: memory_id (S)
+  PersonaMemoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "user-memories-store-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: memory_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: memory_id
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ── DynamoDB: CRM insight — conversation level ───────────────────────────────
+  # PK: conversation_id (S) — one item per conversation, overwritten on each turn
+  # Stores: status, sub_status, sentiment_score, product_interest_tags, …
+  InsightsConvTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "chat-insights-conv-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: conversation_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: conversation_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ── DynamoDB: CRM insight — message level ────────────────────────────────────
+  # PK: conversation_id (S)  SK: message_id (S)
+  # Stores: status, sub_status — cumulative state at each message point
+  InsightsMsgTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "chat-insights-msg-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: conversation_id
+          AttributeType: S
+        - AttributeName: message_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: conversation_id
+          KeyType: HASH
+        - AttributeName: message_id
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ── DynamoDB: Agent prompts ──────────────────────────────────────────────────
+  # PK: agent_id (S)  SK: prompt_id (S)
+  # GSI AgentIdIndex: agent_id (S) + is_active (S) — used by _load_agent_prompts()
+  PromptTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "prompts-setup-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: agent_id
+          AttributeType: S
+        - AttributeName: prompt_id
+          AttributeType: S
+        - AttributeName: is_active
+          AttributeType: S
+      KeySchema:
+        - AttributeName: agent_id
+          KeyType: HASH
+        - AttributeName: prompt_id
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: AgentIdIndex
+          KeySchema:
+            - AttributeName: agent_id
+              KeyType: HASH
+            - AttributeName: is_active
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Outputs
+# ══════════════════════════════════════════════════════════════════════════════
+Outputs:
+  ApiBaseUrl:
+    Description: API Gateway base URL
+    Value: !Sub "https://${ChatBotApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}"
+
+  ChatEndpoint:
+    Description: POST /chat — start or continue a conversation
+    Value: !Sub "https://${ChatBotApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}/chat"
+
+  WebhookEndpoint:
+    Description: POST /webhook — paste this URL into LINE Developers console
+    Value: !Sub "https://${ChatBotApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}/webhook"
+
+  MetaWebhookEndpoint:
+    Description: GET+POST /meta-webhook — paste this URL into Meta App Dashboard (Webhooks)
+    Value: !Sub "https://${ChatBotApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}/meta-webhook"
+
+  ChatBotFunctionArn:
+    Description: ChatBot Lambda ARN
+    Value: !GetAtt ChatBotFunction.Arn
+
+  LineBotFunctionArn:
+    Description: LINE Bot Lambda ARN
+    Value: !GetAtt LineBotFunction.Arn
+
+  MetaBotFunctionArn:
+    Description: Meta Bot Lambda ARN
+    Value: !GetAtt MetaBotFunction.Arn
+
+  ChatHistoryTableName:
+    Description: DynamoDB chat-history table
+    Value: !Ref ChatHistoryTable
+
+  PersonaMemoryTableName:
+    Description: DynamoDB persona-memory table
+    Value: !Ref PersonaMemoryTable
+
+  PromptTableName:
+    Description: DynamoDB prompt table
+    Value: !Ref PromptTable
+
+  InsightsConvTableName:
+    Description: DynamoDB CRM insight — conversation level
+    Value: !Ref InsightsConvTable
+
+  InsightsMsgTableName:
+    Description: DynamoDB CRM insight — message level
+    Value: !Ref InsightsMsgTable
+
+  InsightsEndpoint:
+    Description: GET /insights?conversation_id=... — retrieve CRM insight for a conversation
+    Value: !Sub "https://${ChatBotApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}/insights"

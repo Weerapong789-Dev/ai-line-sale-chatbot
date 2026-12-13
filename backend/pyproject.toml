@@ -1,0 +1,29 @@
+[project]
+name = "line-sales-chatbot-backend"
+version = "1.0.0"
+description = "Serverless AI sales assistant for LINE / Messenger / Instagram (AWS SAM, LangGraph, Claude)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "scripts"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "scripts", "tests"]
+extend-exclude = [".aws-sam", "notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "BLE", "S"]
+ignore = [
+    "S101",  # assert in tests
+    "S310",  # urllib with fixed https:// API URLs
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S107"]  # fake secrets in fixtures
+
+[tool.ruff.lint.isort]
+known-first-party = ["agent", "core", "handlers", "repositories", "services", "seed_data"]

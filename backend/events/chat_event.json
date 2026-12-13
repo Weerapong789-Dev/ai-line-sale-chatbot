@@ -1,0 +1,16 @@
+{
+  "version": "2.0",
+  "routeKey": "POST /chat",
+  "rawPath": "/dev/chat",
+  "requestContext": {
+    "http": {
+      "method": "POST",
+      "path": "/dev/chat"
+    }
+  },
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": "{\"message\": \"สวัสดีค่ะ อยากถามเรื่องโบท็อกซ์\", \"session_id\": \"CONV-TEST000001\", \"user_id\": \"USR-TEST0001\"}",
+  "isBase64Encoded": false
+}

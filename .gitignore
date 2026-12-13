@@ -1,0 +1,56 @@
+# NOTE: git does not support trailing comments — keep every comment on its own line.
+
+# ── Secrets ───────────────────────────────────────────────────────────────────
+# Real API keys / tokens live only in these local files (see the *.example files).
+.env
+.env.*
+!.env.example
+env.json
+**/env.json
+env.*.json
+!env.example.json
+.dev.vars
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ── AWS SAM ───────────────────────────────────────────────────────────────────
+.aws-sam/
+packaged-template.yaml
+samconfig.local.toml
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ── Node / frontend build ─────────────────────────────────────────────────────
+node_modules/
+dist/
+dist-aws/
+dist-ssr/
+.output/
+.vinxi/
+.nitro/
+.tanstack/
+.wrangler/
+*.local
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ── OS / editor ───────────────────────────────────────────────────────────────
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp

@@ -1,0 +1,7 @@
+# Exploration notebooks: uv pip install -r notebooks/requirements.txt
+boto3>=1.38.0
+anthropic>=0.49.0
+pandas>=2.2
+beautifulsoup4>=4.12
+tqdm>=4.66
+jupyter>=1.1

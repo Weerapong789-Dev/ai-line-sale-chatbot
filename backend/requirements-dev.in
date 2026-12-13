@@ -1,0 +1,7 @@
+# Local development, tests and linting (not deployed). Re-lock with:
+#   uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.12
+-c src/requirements.txt
+-r src/requirements.in
+pytest>=8.3
+moto[dynamodb]>=5.0
+ruff>=0.8

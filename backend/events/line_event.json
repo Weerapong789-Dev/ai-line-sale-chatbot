@@ -1,0 +1,17 @@
+{
+  "version": "2.0",
+  "routeKey": "POST /webhook",
+  "rawPath": "/dev/webhook",
+  "requestContext": {
+    "http": {
+      "method": "POST",
+      "path": "/dev/webhook"
+    }
+  },
+  "headers": {
+    "content-type": "application/json",
+    "x-line-signature": "dummy-signature-skipped-in-dev"
+  },
+  "body": "{\"destination\": \"Uxxxxxxxxxxxxx\", \"events\": [{\"type\": \"message\", \"replyToken\": \"nHuyWiB7yP5Zw52FIkcQobQuGDXCTA\", \"source\": {\"userId\": \"Uxxxxxxxxxxxxx\", \"type\": \"user\"}, \"timestamp\": 1462629479859, \"message\": {\"id\": \"325708\", \"type\": \"text\", \"text\": \"สวัสดีค่ะ อยากทำโบท็อกซ์\"}}]}",
+  "isBase64Encoded": false
+}

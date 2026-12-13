@@ -1,0 +1,52 @@
+# samconfig.toml — AWS SAM CLI configuration
+# https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-config.html
+#
+# SECURITY: never commit secrets here. Pass AnthropicApiKey, LineChannelSecret,
+# LineChannelAccessToken, MetaAppSecret, … at deploy time, e.g. from SSM:
+#   sam deploy --parameter-overrides \
+#     AnthropicApiKey=$(aws ssm get-parameter --name /line-sales-chatbot/anthropic-api-key \
+#       --with-decryption --query Parameter.Value --output text)
+# The Makefile reads them from the git-ignored env.json instead.
+
+version = 0.1
+
+[default.global.parameters]
+stack_name = "clinic-ai-chatbot"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+# ── dev ───────────────────────────────────────────────────────────────────────
+[default.deploy.parameters]
+capabilities       = "CAPABILITY_IAM"
+confirm_changeset  = true
+resolve_s3         = true
+region             = "ap-southeast-1"
+parameter_overrides = [
+  "Stage=dev",
+  "HistoryWindow=20",
+]
+
+# ── prod ──────────────────────────────────────────────────────────────────────
+[prod.deploy.parameters]
+capabilities       = "CAPABILITY_IAM"
+confirm_changeset  = true
+resolve_s3         = true
+region             = "ap-southeast-1"
+stack_name         = "clinic-ai-chatbot-prod"
+parameter_overrides = [
+  "Stage=prod",
+  "HistoryWindow=20",
+]
+
+# ── Local ─────────────────────────────────────────────────────────────────────
+[default.local_invoke.parameters]
+env_vars = "env.json"
+
+[default.local_start_api.parameters]
+env_vars = "env.json"
+port     = 3000

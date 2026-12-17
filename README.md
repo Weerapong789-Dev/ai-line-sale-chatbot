@@ -1,4 +1,4 @@
-# LINE Sales Chatbot: a serverless AI sales assistant with an operations dashboard
+# LINE AI Sales Agent: a serverless AI sales assistant with an operations dashboard
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![AWS SAM](https://img.shields.io/badge/AWS-SAM%20%C2%B7%20Lambda%20%C2%B7%20DynamoDB-FF9900?logo=amazonaws&logoColor=white)

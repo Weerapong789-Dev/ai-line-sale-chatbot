@@ -5,6 +5,7 @@
 ![LangGraph](https://img.shields.io/badge/LangGraph-Claude-6B4FBB)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![TanStack Start](https://img.shields.io/badge/TanStack-Start-FF4154)
+[![CI](https://github.com/Weerapong789-Dev/ai-line-sale-chatbot/actions/workflows/ci.yml/badge.svg)](https://github.com/Weerapong789-Dev/ai-line-sale-chatbot/actions/workflows/ci.yml)
 ![Tests](https://img.shields.io/badge/tests-98%20pytest%20%C2%B7%2031%20vitest-2EA44F)
 
 An end-to-end **AI sales and customer-engagement system** for chat commerce.
